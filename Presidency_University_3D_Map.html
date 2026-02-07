@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Presidency University - Interactive 3D Map</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; overflow: hidden; margin: 0; padding: 0; }
+        #canvas-container { width: 100vw; height: 100vh; display: block; background: linear-gradient(to bottom, #60a5fa 0%, #e0f2fe 100%); }
+        
+        /* Custom Tooltip Styling */
+        .tooltip {
+            position: absolute;
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(8px);
+            padding: 12px 20px;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.15);
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.2s ease, transform 0.2s ease;
+            transform: translateY(10px);
+            z-index: 10;
+            border: 1px solid rgba(255,255,255,0.5);
+            font-family: 'Inter', sans-serif;
+        }
+        .tooltip.active {
+            opacity: 1;
+            transform: translateY(0);
+        }
+        
+        .loading-overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: #ffffff;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 50;
+            transition: opacity 0.8s ease-out;
+        }
+
+        .cursor-crosshair {
+            cursor: crosshair !important;
+        }
+    </style>
+</head>
+<body class="antialiased text-slate-800">
+
+    <!-- Loading Screen -->
+    <div id="loader" class="loading-overlay">
+        <div class="text-center">
+            <h1 class="text-3xl font-bold mb-3 tracking-tight text-slate-800">Constructing Campus...</h1>
+            <p class="text-sm text-slate-500 uppercase tracking-widest">Presidency University 3D Visualization</p>
+            <div id="spinner" class="mt-4 w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
+            <p id="error-msg" class="text-red-500 text-xs mt-4 hidden"></p>
+        </div>
+    </div>
+
+    <!-- UI Overlay -->
+    <div class="fixed top-8 left-8 z-20 pointer-events-none">
+        <h1 class="text-4xl font-bold tracking-tighter text-slate-900 drop-shadow-md">PRESIDENCY UNIVERSITY</h1>
+        <p class="text-slate-600 font-medium text-sm mt-1 bg-white/90 inline-block px-3 py-1 rounded-full shadow-sm backdrop-blur-sm">Interactive Campus Tour</p>
+    </div>
+
+    <div class="fixed bottom-8 left-8 z-20 bg-white/90 backdrop-blur-md p-5 rounded-2xl shadow-xl border border-white/50 max-w-xs">
+        <h3 class="font-bold text-sm mb-3 text-slate-800 border-b pb-2 border-slate-200">Controls</h3>
+        <ul class="text-xs text-slate-600 space-y-2 mb-4 pointer-events-none">
+            <li class="flex items-center"><span class="w-2 h-2 bg-blue-500 rounded-full mr-3"></span>Left Click + Drag to Rotate</li>
+            <li class="flex items-center"><span class="w-2 h-2 bg-blue-500 rounded-full mr-3"></span>Scroll to Zoom</li>
+            <li class="flex items-center"><span class="w-2 h-2 bg-indigo-500 rounded-full mr-3"></span>Click Buildings to Focus</li>
+        </ul>
+        <button id="pin-btn" class="w-full bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold py-2 px-4 rounded-lg transition-colors flex items-center justify-center gap-2">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            Set Guard Location
+        </button>
+        <p id="pin-instruction" class="text-[10px] text-orange-600 mt-2 hidden text-center font-bold bg-yellow-100 p-1 rounded border border-yellow-200">Click anywhere on the map</p>
+    </div>
+
+    <div class="fixed bottom-8 right-8 z-20 pointer-events-none bg-white/90 backdrop-blur-md px-5 py-3 rounded-full shadow-xl border border-white/50">
+        <div class="flex items-center space-x-3">
+            <span class="relative flex h-3 w-3">
+              <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+              <span class="relative inline-flex rounded-full h-3 w-3 bg-red-500"></span>
+            </span>
+            <span class="text-xs font-bold text-slate-700 tracking-wide">YOU ARE HERE: ADMISSION OFFICE</span>
+        </div>
+    </div>
+
+    <!-- Tooltip Element -->
+    <div id="tooltip" class="tooltip">
+        <h4 id="tooltip-title" class="font-bold text-slate-900 text-base">Building Name</h4>
+        <p id="tooltip-desc" class="text-xs text-slate-500 mt-1 uppercase tracking-wide">Department Info</p>
+    </div>
+
+    <!-- 3D Canvas -->
+    <div id="canvas-container"></div>
+
+    <!-- Scripts -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+    <script>
+        // --- Configuration ---
+        const CONFIG = {
+            colors: {
+                grassBase: 0x4ade80, 
+                road: 0x555555, 
+                building: 0xffffff, 
+                window: 0x3b82f6, 
+                water: 0x0ea5e9,
+                roof: 0xe2e8f0
+            }
+        };
+
+        let scene, camera, renderer, controls, raycaster, mouse;
+        let buildings = [];
+        let hoveredObj = null;
+        let animatedObjects = [];
+        let textures = {};
+        
+        let isPinningMode = false;
+        let guardMarker = null;
+        let guardMarkerTween = null;
+
+        // --- Data: PRECISE SPACED LAYOUT ---
+        const mapData = [
+            { name: "Fountain", type: "landmark", x: 0, z: 0, w: 15, d: 15, h: 2 }, 
+            { name: "Entrance Gate", type: "entry", x: 20, z: 240, w: 30, d: 8, h: 12, desc: "Main Entrance" },
+            { name: "Parking Area", type: "utility", x: -60, z: 160, w: 40, d: 60, h: 0.5, color: 0x334155, desc: "Parking" },
+            { name: "Hostel Mess", type: "bldg", x: -70, z: 100, w: 25, d: 25, h: 16, desc: "Student Mess" },
+            { name: "Sports Field", type: "sport", x: 90, z: 140, w: 60, d: 80, h: 0.2, color: 0x86efac, desc: "Football & Athletics" },
+            { name: "Cricket Pitch", type: "sport", x: 70, z: 70, w: 20, d: 50, h: 0.2, color: 0xd4d4d8, desc: "Cricket Pitch" },
+            { name: "Cafeteria", type: "bldg", x: -100, z: 40, w: 30, d: 25, h: 14, desc: "Food Court" },
+            { name: "Auditorium", type: "bldg", x: -90, z: -10, w: 45, d: 35, h: 24, desc: "Main Auditorium" },
+            { name: "School of Management", type: "bldg", x: -80, z: -60, w: 60, d: 30, h: 28, desc: "MBA & BBA" },
+            { name: "School of Design", type: "bldg", x: 110, z: 20, w: 40, d: 30, h: 24, desc: "Fashion & Design" },
+            { name: "Admission Office / Registrar", type: "admin", x: 70, z: -10, w: 35, d: 20, h: 14, desc: "Office of the Registrar" },
+            { name: "Transport Office", type: "admin", x: -40, z: -10, w: 15, d: 10, h: 10, desc: "Transport Dept" },
+            { name: "Medical", type: "admin", x: -50, z: -25, w: 12, d: 12, h: 8, desc: "Medical Center" },
+            { name: "Fee Counter", type: "admin", x: -25, z: -20, w: 12, d: 10, h: 8, desc: "Accounts & Fees" },
+            { name: "HR Office", type: "admin", x: -5, z: -25, w: 12, d: 12, h: 10, desc: "Human Resources" },
+            { name: "DSA", type: "admin", x: -30, z: -40, w: 15, d: 12, h: 12, desc: "Dept. of Student Affairs" },
+            { name: "Controller of Examination", type: "admin", x: -10, z: -50, w: 20, d: 15, h: 16, desc: "Exam Section" },
+            { name: "School of Commerce", type: "bldg", x: 30, z: -50, w: 25, d: 30, h: 26, desc: "Commerce Department" },
+            { name: "School of Law", type: "bldg", x: 30, z: -100, w: 30, d: 45, h: 30, desc: "Legal Studies" },
+            { name: "School of Media Studies", type: "bldg", x: 70, z: -90, w: 35, d: 30, h: 28, desc: "Media & Journalism" },
+            { name: "School of Engineering", type: "bldg", x: 110, z: -70, w: 45, d: 55, h: 38, desc: "Engineering Block" },
+            { name: "Workshop", type: "utility", x: 50, z: -150, w: 45, d: 20, h: 12, desc: "Engineering Workshops" },
+        ];
+
+        // --- Texture Generators (Optimized) ---
+        function generateGrassTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#4ade80';
+            ctx.fillRect(0, 0, 512, 512);
+            // Reduced count for performance
+            for(let i=0; i<10000; i++) {
+                ctx.fillStyle = Math.random() > 0.5 ? '#22c55e' : '#86efac';
+                const x = Math.random() * 512;
+                const y = Math.random() * 512;
+                ctx.fillRect(x, y, 2, 3);
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(25, 25); 
+            return tex;
+        }
+
+        function generateBuildingFacade() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256; 
+            canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#f1f5f9'; 
+            ctx.fillRect(0, 0, 256, 256);
+            
+            for(let i=0; i<5000; i++) {
+                ctx.fillStyle = Math.random() > 0.5 ? '#e2e8f0' : '#ffffff';
+                ctx.fillRect(Math.random()*256, Math.random()*256, 2, 2);
+            }
+            const floors = 4;
+            const floorHeight = 256 / floors;
+            const windowMarginX = 10;
+            const windowMarginY = 8;
+            for(let i=0; i<floors; i++) {
+                const y = i * floorHeight;
+                ctx.fillStyle = '#cbd5e1';
+                ctx.fillRect(0, y, 256, 4);
+                const wy = y + windowMarginY;
+                const wh = floorHeight - (windowMarginY * 2);
+                const grad = ctx.createLinearGradient(0, wy, 0, wy+wh);
+                grad.addColorStop(0, '#3b82f6');
+                grad.addColorStop(0.4, '#60a5fa');
+                grad.addColorStop(1, '#93c5fd');
+                ctx.fillStyle = grad;
+                ctx.fillRect(windowMarginX, wy, 256 - (windowMarginX*2), wh);
+                ctx.fillStyle = '#94a3b8';
+                const panes = 6;
+                const paneWidth = (256 - (windowMarginX*2)) / panes;
+                for(let j=0; j<=panes; j++) {
+                    ctx.fillRect(windowMarginX + (j*paneWidth) - 1, wy, 2, wh);
+                }
+                ctx.strokeStyle = '#64748b';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(windowMarginX, wy, 256 - (windowMarginX*2), wh);
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            return tex;
+        }
+
+        function init() {
+            try {
+                // Safety Checks
+                if (typeof THREE === 'undefined') throw new Error("Three.js not loaded");
+                if (typeof THREE.OrbitControls === 'undefined') throw new Error("OrbitControls not loaded");
+
+                textures.grass = generateGrassTexture();
+                textures.building = generateBuildingFacade();
+
+                scene = new THREE.Scene();
+                scene.fog = new THREE.Fog(0x60a5fa, 200, 1500); 
+
+                camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 2000);
+                camera.position.set(0, 450, 450); 
+                camera.lookAt(0, 0, 0);
+
+                renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                renderer.shadowMap.enabled = true;
+                renderer.shadowMap.type = THREE.PCFSoftShadowMap; 
+                document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+                controls = new THREE.OrbitControls(camera, renderer.domElement);
+                controls.enableDamping = true;
+                controls.dampingFactor = 0.05;
+                controls.maxPolarAngle = Math.PI / 2.1; 
+                controls.minDistance = 50;
+                controls.maxDistance = 1000;
+
+                const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+                scene.add(ambientLight);
+
+                const sunLight = new THREE.DirectionalLight(0xfff7ed, 1.1);
+                sunLight.position.set(-300, 500, 200);
+                sunLight.castShadow = true;
+                sunLight.shadow.mapSize.width = 2048;
+                sunLight.shadow.mapSize.height = 2048;
+                sunLight.shadow.camera.near = 0.5;
+                sunLight.shadow.camera.far = 1500;
+                const d = 800; 
+                sunLight.shadow.camera.left = -d;
+                sunLight.shadow.camera.right = d;
+                sunLight.shadow.camera.top = d;
+                sunLight.shadow.camera.bottom = -d;
+                scene.add(sunLight);
+
+                createGround();
+                createDetailedRoads();
+                createBuildings();
+                createNature(); 
+                createMarker();
+                createGuardMarker(); 
+                createClouds();
+                createFountain();
+                createTraffic();
+
+                raycaster = new THREE.Raycaster();
+                mouse = new THREE.Vector2();
+
+                window.addEventListener('resize', onWindowResize);
+                window.addEventListener('mousemove', onMouseMove);
+                window.addEventListener('click', onMouseClick);
+                
+                // Pin Button Listener
+                const pinBtn = document.getElementById('pin-btn');
+                if (pinBtn) pinBtn.addEventListener('click', togglePinningMode);
+
+                animate();
+
+                // Remove loader
+                const loader = document.getElementById('loader');
+                if(loader) {
+                    loader.style.opacity = '0';
+                    setTimeout(() => loader.remove(), 800);
+                }
+
+            } catch (error) {
+                console.error("3D Init Failed:", error);
+                const loader = document.getElementById('loader');
+                const spinner = document.getElementById('spinner');
+                const errorMsg = document.getElementById('error-msg');
+                if (loader && spinner && errorMsg) {
+                    spinner.style.display = 'none';
+                    errorMsg.innerText = "Error: " + error.message;
+                    errorMsg.style.display = 'block';
+                }
+            }
+        }
+
+        function togglePinningMode() {
+            isPinningMode = !isPinningMode;
+            const btn = document.getElementById('pin-btn');
+            const info = document.getElementById('pin-instruction');
+            
+            if(isPinningMode) {
+                btn.classList.add('bg-blue-600', 'text-white');
+                btn.classList.remove('bg-slate-800');
+                btn.innerText = "Cancel Pinning";
+                document.body.classList.add('cursor-crosshair');
+                info.classList.remove('hidden');
+            } else {
+                btn.classList.remove('bg-blue-600', 'text-white');
+                btn.classList.add('bg-slate-800');
+                btn.innerText = "Set Guard Location";
+                document.body.classList.remove('cursor-crosshair');
+                info.classList.add('hidden');
+            }
+        }
+
+        function createGround() {
+            const geometry = new THREE.PlaneGeometry(2000, 2000);
+            const material = new THREE.MeshStandardMaterial({ 
+                map: textures.grass,
+                roughness: 1, 
+                metalness: 0
+            });
+            const ground = new THREE.Mesh(geometry, material);
+            ground.rotation.x = -Math.PI / 2;
+            ground.receiveShadow = true;
+            ground.name = "Ground";
+            scene.add(ground);
+        }
+
+        function createDetailedRoads() {
+            const material = new THREE.MeshStandardMaterial({ 
+                color: CONFIG.colors.road, 
+                roughness: 0.9,
+                side: THREE.DoubleSide
+            });
+            
+            const roadGroup = new THREE.Group();
+            
+            const spine = new THREE.Mesh(new THREE.PlaneGeometry(20, 220), material);
+            spine.rotation.x = -Math.PI / 2;
+            spine.position.set(0, 0.1, 110);
+            spine.receiveShadow = true;
+            roadGroup.add(spine);
+
+            const circle = new THREE.Mesh(new THREE.RingGeometry(12, 25, 64), material);
+            circle.rotation.x = -Math.PI / 2;
+            circle.position.set(0, 0.12, 0);
+            circle.receiveShadow = true;
+            roadGroup.add(circle);
+
+            const eastRoad = new THREE.Mesh(new THREE.PlaneGeometry(100, 16), material);
+            eastRoad.rotation.x = -Math.PI / 2;
+            eastRoad.position.set(60, 0.1, 0);
+            eastRoad.receiveShadow = true;
+            roadGroup.add(eastRoad);
+
+            const westRoad = new THREE.Mesh(new THREE.PlaneGeometry(120, 16), material);
+            westRoad.rotation.x = -Math.PI / 2;
+            westRoad.position.set(-70, 0.1, 0);
+            westRoad.receiveShadow = true;
+            roadGroup.add(westRoad);
+
+            const ent1 = new THREE.Mesh(new THREE.PlaneGeometry(140, 20), material);
+            ent1.rotation.x = -Math.PI / 2;
+            ent1.rotation.z = 0.5; 
+            ent1.position.set(40, 0.1, 250);
+            roadGroup.add(ent1);
+
+            const ent2 = new THREE.Mesh(new THREE.PlaneGeometry(160, 20), material);
+            ent2.rotation.x = -Math.PI / 2;
+            ent2.rotation.z = -0.4; 
+            ent2.position.set(-60, 0.1, 270);
+            roadGroup.add(ent2);
+
+            const loopGeo = new THREE.RingGeometry(15, 30, 32, 1, 0, Math.PI);
+            const loop = new THREE.Mesh(loopGeo, material);
+            loop.rotation.x = -Math.PI / 2;
+            loop.position.set(70, 0.11, -5); 
+            roadGroup.add(loop);
+
+            const northRoad = new THREE.Mesh(new THREE.PlaneGeometry(16, 160), material);
+            northRoad.rotation.x = -Math.PI / 2;
+            northRoad.position.set(40, 0.1, -80);
+            roadGroup.add(northRoad);
+            
+            const lawConn = new THREE.Mesh(new THREE.PlaneGeometry(70, 14), material);
+            lawConn.rotation.x = -Math.PI / 2;
+            lawConn.position.set(75, 0.1, -120); 
+            roadGroup.add(lawConn);
+
+            const hostelRoad = new THREE.Mesh(new THREE.PlaneGeometry(14, 180), material);
+            hostelRoad.rotation.x = -Math.PI / 2;
+            hostelRoad.rotation.z = 0.3; 
+            hostelRoad.position.set(-60, 0.1, 100);
+            roadGroup.add(hostelRoad);
+
+            const sportsPath = new THREE.Mesh(new THREE.PlaneGeometry(14, 100), material);
+            sportsPath.rotation.x = -Math.PI / 2;
+            sportsPath.position.set(80, 0.1, 60);
+            roadGroup.add(sportsPath);
+
+            scene.add(roadGroup);
+        }
+
+        function createBuildings() {
+            mapData.forEach(data => {
+                if (data.name === "Fountain") return;
+                if (data.name === "Entrance Gate") {
+                    createEntranceGate(data);
+                    return;
+                }
+
+                const geometry = new THREE.BoxGeometry(data.w, data.h, data.d);
+                let material;
+                let isMainBuilding = false;
+
+                if(data.type === 'bldg' || data.name.includes("School") || data.type === 'admin') {
+                    isMainBuilding = true;
+                    material = new THREE.MeshPhysicalMaterial({ 
+                        map: textures.building,
+                        color: 0xffffff,
+                        metalness: 0.1,
+                        roughness: 0.2,
+                        clearcoat: 0.8,
+                        clearcoatRoughness: 0.1,
+                        reflectivity: 0.8
+                    });
+                    const m = material.clone();
+                    m.map = textures.building.clone();
+                    const vRepeat = Math.max(1, data.h / 12);
+                    m.map.repeat.set(Math.max(1, data.w/25), vRepeat);
+                    material = m;
+                } else if (data.type === 'sport') {
+                     material = new THREE.MeshStandardMaterial({ color: data.color || 0xd6d3d1, roughness: 1 });
+                } else if (data.type === 'utility') {
+                     material = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.9 });
+                } else {
+                     material = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 });
+                }
+
+                const mesh = new THREE.Mesh(geometry, material);
+                mesh.position.set(data.x, data.h / 2, data.z);
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                
+                mesh.userData = { 
+                    id: data.name, 
+                    description: data.desc || data.name,
+                    isBuilding: true
+                };
+
+                if(isMainBuilding) {
+                    const plinth = new THREE.Mesh(
+                        new THREE.BoxGeometry(data.w + 1, 1, data.d + 1),
+                        new THREE.MeshStandardMaterial({ color: 0x334155 })
+                    );
+                    plinth.position.y = -data.h/2 + 0.5;
+                    mesh.add(plinth);
+
+                    const roof = new THREE.Mesh(
+                        new THREE.BoxGeometry(data.w + 0.5, 0.8, data.d + 0.5),
+                        new THREE.MeshStandardMaterial({ color: 0xe2e8f0 })
+                    );
+                    roof.position.y = data.h / 2 + 0.4;
+                    mesh.add(roof);
+
+                    const roofTop = new THREE.Mesh(
+                        new THREE.PlaneGeometry(data.w - 1, data.d - 1),
+                        new THREE.MeshStandardMaterial({ color: 0x94a3b8 })
+                    );
+                    roofTop.rotation.x = -Math.PI/2;
+                    roofTop.position.y = data.h / 2 + 0.81;
+                    mesh.add(roofTop);
+                }
+
+                buildings.push(mesh);
+                scene.add(mesh);
+            });
+        }
+
+        function createEntranceGate(data) {
+            const group = new THREE.Group();
+            const pillarGeo = new THREE.BoxGeometry(4, 12, 4);
+            const pillarMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+            
+            const p1 = new THREE.Mesh(pillarGeo, pillarMat);
+            p1.position.set(-12, 6, 0);
+            p1.castShadow = true;
+            group.add(p1);
+
+            const p2 = new THREE.Mesh(pillarGeo, pillarMat);
+            p2.position.set(12, 6, 0);
+            p2.castShadow = true;
+            group.add(p2);
+
+            const topGeo = new THREE.BoxGeometry(36, 4, 6);
+            const topMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a }); 
+            const top = new THREE.Mesh(topGeo, topMat);
+            top.position.set(0, 14, 0);
+            top.castShadow = true;
+            group.add(top);
+
+            const textBlock = new THREE.Mesh(new THREE.BoxGeometry(20, 1, 0.5), new THREE.MeshBasicMaterial({color:0xffffff}));
+            textBlock.position.set(0, 14, 3.1);
+            group.add(textBlock);
+
+            group.position.set(data.x, 0, data.z);
+            group.rotation.y = -0.4; 
+
+            const hitBox = new THREE.Mesh(new THREE.BoxGeometry(40, 20, 10), new THREE.MeshBasicMaterial({ visible: false }));
+            hitBox.position.y = 8;
+            hitBox.userData = { id: data.name, description: data.desc, isBuilding: true };
+            group.add(hitBox);
+            buildings.push(hitBox);
+
+            scene.add(group);
+        }
+
+        function createNature() {
+            const treePositions = [
+                {x: 25, z: 25}, {x: -25, z: 25}, {x: 25, z: 55}, {x: -25, z: 55},
+                {x: 70, z: -15}, {x: -70, z: -30}, 
+                {x: 10, z: -55}, {x: -20, z: -60}, 
+                {x: 80, z: 50}, {x: -70, z: 80}, {x: 40, z: 120},
+                {x: 120, z: -20}, {x: -120, z: 20}
+            ];
+
+            const palmPositions = [];
+            for(let z=220; z>20; z-=25) {
+                palmPositions.push({x: 15, z: z});
+                palmPositions.push({x: -15, z: z});
+            }
+
+            const trunkGeo = new THREE.CylinderGeometry(0.5, 0.7, 3, 6);
+            const trunkMat = new THREE.MeshStandardMaterial({color: 0x5d4037});
+            const leavesGeo = new THREE.IcosahedronGeometry(2.5, 0);
+            const leavesMat = new THREE.MeshStandardMaterial({color: 0x15803d, roughness: 0.8});
+
+            treePositions.forEach(pos => {
+                const tree = new THREE.Group();
+                const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+                trunk.position.y = 1.5;
+                trunk.castShadow = true;
+                tree.add(trunk);
+                const leaves = new THREE.Mesh(leavesGeo, leavesMat);
+                leaves.position.y = 4;
+                leaves.castShadow = true;
+                tree.add(leaves);
+                const s = 1 + Math.random() * 0.3;
+                tree.scale.set(s, s, s);
+                tree.position.set(pos.x, 0, pos.z);
+                scene.add(tree);
+            });
+
+            const palmTrunkGeo = new THREE.CylinderGeometry(0.3, 0.5, 6, 6);
+            const palmTrunkMat = new THREE.MeshStandardMaterial({color: 0x8d6e63});
+            const palmLeafGeo = new THREE.ConeGeometry(2.5, 1, 6);
+            const palmLeafMat = new THREE.MeshStandardMaterial({color: 0x4d7c0f});
+
+            palmPositions.forEach(pos => {
+                const palm = new THREE.Group();
+                const trunk = new THREE.Mesh(palmTrunkGeo, palmTrunkMat);
+                trunk.position.y = 3;
+                trunk.castShadow = true;
+                palm.add(trunk);
+                const top = new THREE.Mesh(palmLeafGeo, palmLeafMat);
+                top.position.y = 6;
+                top.scale.set(1.5, 0.5, 1.5);
+                top.castShadow = true;
+                palm.add(top);
+                const top2 = new THREE.Mesh(palmLeafGeo, palmLeafMat);
+                top2.position.y = 5.5;
+                top2.scale.set(1.8, 0.5, 1.8);
+                top2.rotation.y = 0.5;
+                top2.castShadow = true;
+                palm.add(top2);
+                palm.position.set(pos.x, 0, pos.z);
+                scene.add(palm);
+            });
+        }
+
+        function createFountain() {
+            const baseGeo = new THREE.CylinderGeometry(8, 8, 1, 32);
+            const baseMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+            const base = new THREE.Mesh(baseGeo, baseMat);
+            base.position.set(0, 0.5, 0);
+            base.receiveShadow = true;
+            scene.add(base);
+
+            const waterGeo = new THREE.CircleGeometry(7, 32);
+            const waterMat = new THREE.MeshPhysicalMaterial({ 
+                color: 0x0ea5e9, 
+                transparent: true, 
+                opacity: 0.8,
+                roughness: 0.1,
+                metalness: 0.1
+            });
+            const water = new THREE.Mesh(waterGeo, waterMat);
+            water.rotation.x = -Math.PI / 2;
+            water.position.y = 1.1;
+            scene.add(water);
+
+            const center = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 3, 16), baseMat);
+            center.position.y = 1.5;
+            scene.add(center);
+
+            const pCount = 300;
+            const pGeo = new THREE.BufferGeometry();
+            const pPos = [];
+            const pVel = [];
+            for(let i=0; i<pCount; i++) {
+                pPos.push(0, 3, 0);
+                pVel.push((Math.random()-0.5)*0.5, Math.random()*0.5 + 0.5, (Math.random()-0.5)*0.5);
+            }
+            pGeo.setAttribute('position', new THREE.Float32BufferAttribute(pPos, 3));
+            const pMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.3, transparent: true, opacity: 0.6 });
+            const particles = new THREE.Points(pGeo, pMat);
+            scene.add(particles);
+
+            animatedObjects.push({
+                mesh: particles,
+                vel: pVel,
+                update: function() {
+                    const pos = this.mesh.geometry.attributes.position.array;
+                    for(let i=0; i<pCount; i++) {
+                        this.vel[i*3 + 1] -= 0.02; 
+                        pos[i*3] += this.vel[i*3];
+                        pos[i*3+1] += this.vel[i*3+1];
+                        pos[i*3+2] += this.vel[i*3+2];
+                        if(pos[i*3+1] < 1.1) { 
+                            pos[i*3] = 0;
+                            pos[i*3+1] = 3;
+                            pos[i*3+2] = 0;
+                            this.vel[i*3] = (Math.random()-0.5)*0.5;
+                            this.vel[i*3+1] = Math.random()*0.5 + 0.5;
+                            this.vel[i*3+2] = (Math.random()-0.5)*0.5;
+                        }
+                    }
+                    this.mesh.geometry.attributes.position.needsUpdate = true;
+                }
+            });
+        }
+
+        function createTraffic() {
+            const carGeo = new THREE.Group();
+            const body = new THREE.Mesh(new THREE.BoxGeometry(4.5, 2, 9), new THREE.MeshStandardMaterial({color: 0xffffff}));
+            body.position.y = 1.5;
+            body.castShadow = true;
+            carGeo.add(body);
+            const windowGeo = new THREE.BoxGeometry(4.6, 0.8, 7);
+            const windowMat = new THREE.MeshStandardMaterial({color: 0x333333});
+            const wins = new THREE.Mesh(windowGeo, windowMat);
+            wins.position.y = 1.8;
+            carGeo.add(wins);
+            const wGeo = new THREE.CylinderGeometry(0.8, 0.8, 0.5, 12);
+            const wMat = new THREE.MeshStandardMaterial({color: 0x111111});
+            [[-2.2, 0.8, 2.5], [2.2, 0.8, 2.5], [-2.2, 0.8, -2.5], [2.2, 0.8, -2.5]].forEach(pos => {
+                const w = new THREE.Mesh(wGeo, wMat);
+                w.rotation.z = Math.PI/2;
+                w.position.set(...pos);
+                carGeo.add(w);
+            });
+
+            const bus = carGeo.clone();
+            bus.position.set(-15, 0, 220); // Start near entrance
+            scene.add(bus);
+
+            animatedObjects.push({
+                mesh: bus,
+                update: function() {
+                    this.mesh.position.z -= 0.4;
+                    if(this.mesh.position.z < 60) this.mesh.position.z = 220;
+                }
+            });
+        }
+
+        function createClouds() {
+            const cloudGeo = new THREE.DodecahedronGeometry(1);
+            const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, flatShading: true });
+            
+            for(let i=0; i<6; i++) {
+                const cloud = new THREE.Group();
+                const puffs = 4 + Math.floor(Math.random()*3);
+                for(let j=0; j<puffs; j++) {
+                    const puff = new THREE.Mesh(cloudGeo, cloudMat);
+                    puff.position.set(Math.random()*12-6, Math.random()*5, Math.random()*8-4);
+                    const s = 5 + Math.random()*5;
+                    puff.scale.set(s,s,s);
+                    cloud.add(puff);
+                }
+                cloud.position.set(
+                    (Math.random()-0.5) * 600,
+                    150 + Math.random() * 50,
+                    (Math.random()-0.5) * 600
+                );
+                scene.add(cloud);
+
+                animatedObjects.push({
+                    mesh: cloud,
+                    speed: 0.03 + Math.random() * 0.03,
+                    update: function() {
+                        this.mesh.position.x += this.speed;
+                        if(this.mesh.position.x > 400) this.mesh.position.x = -400;
+                    }
+                });
+            }
+        }
+
+        function createMarker() {
+            const markerGeo = new THREE.ConeGeometry(3, 8, 16);
+            const markerMat = new THREE.MeshPhongMaterial({color: 0xe11d48, shininess: 80});
+            const marker = new THREE.Mesh(markerGeo, markerMat);
+            // Position at Admission Office
+            marker.position.set(70, 30, -10);
+            marker.rotation.x = Math.PI; 
+            
+            gsap.to(marker.position, {
+                y: 25, duration: 1.5, yoyo: true, repeat: -1, ease: "power1.inOut"
+            });
+            gsap.to(marker.rotation, {
+                y: Math.PI * 2, duration: 4, repeat: -1, ease: "linear"
+            });
+            scene.add(marker);
+        }
+        
+        function createGuardMarker() {
+            const markerGeo = new THREE.ConeGeometry(2.5, 6, 16);
+            const markerMat = new THREE.MeshPhongMaterial({color: 0x2563eb, shininess: 80}); // Blue
+            guardMarker = new THREE.Mesh(markerGeo, markerMat);
+            guardMarker.rotation.x = Math.PI;
+            guardMarker.visible = false; 
+            
+            const canvas = document.createElement('canvas');
+            canvas.width = 256; 
+            canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = "rgba(0,0,0,0.6)";
+            ctx.fillRect(0,0,256,128);
+            ctx.font = "bold 24px Arial";
+            ctx.fillStyle = "white";
+            ctx.textAlign = "center";
+            ctx.fillText("Guard Staging", 128, 70);
+            const tex = new THREE.CanvasTexture(canvas);
+            const spriteMat = new THREE.SpriteMaterial({ map: tex });
+            const sprite = new THREE.Sprite(spriteMat);
+            sprite.scale.set(20, 10, 1);
+            sprite.position.y = 8;
+            guardMarker.add(sprite);
+
+            scene.add(guardMarker);
+        }
+
+        function onMouseMove(event) {
+            if(isPinningMode) return; 
+
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+            
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(buildings, true); 
+
+            const tooltip = document.getElementById('tooltip');
+            
+            if (intersects.length > 0) {
+                let obj = intersects[0].object;
+                while(obj.parent && (!obj.userData || !obj.userData.isBuilding)) {
+                    obj = obj.parent;
+                }
+
+                if (obj.userData && obj.userData.isBuilding) {
+                    if (hoveredObj !== obj) {
+                        if (hoveredObj) {
+                            if(hoveredObj.material && hoveredObj.material.emissive) {
+                                hoveredObj.material.emissive.setHex(0x000000);
+                            }
+                            if(hoveredObj.children) {
+                                hoveredObj.children.forEach(c => {
+                                    if(c.material && c.material.emissive) c.material.emissive.setHex(0x000000);
+                                });
+                            }
+                        }
+                        
+                        hoveredObj = obj;
+                        
+                        if(hoveredObj.material && hoveredObj.material.emissive) {
+                             hoveredObj.material.emissive.setHex(0x333333);
+                        }
+                        if(hoveredObj.children) {
+                             hoveredObj.children.forEach(c => {
+                                 if(c.material && c.material.emissive) c.material.emissive.setHex(0x333333);
+                             });
+                        }
+                        
+                        document.getElementById('tooltip-title').innerText = hoveredObj.userData.id;
+                        document.getElementById('tooltip-desc').innerText = hoveredObj.userData.description || "";
+                        tooltip.classList.add('active');
+                    }
+                    tooltip.style.left = event.clientX + 20 + 'px';
+                    tooltip.style.top = event.clientY + 20 + 'px';
+                    document.body.style.cursor = 'pointer';
+                    return;
+                }
+            }
+
+            if (hoveredObj) {
+                if(hoveredObj.material && hoveredObj.material.emissive) {
+                    hoveredObj.material.emissive.setHex(0x000000);
+                }
+                if(hoveredObj.children) {
+                     hoveredObj.children.forEach(c => {
+                         if(c.material && c.material.emissive) c.material.emissive.setHex(0x000000);
+                     });
+                }
+                hoveredObj = null;
+            }
+            tooltip.classList.remove('active');
+            document.body.style.cursor = 'default';
+        }
+
+        function onMouseClick(event) {
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+
+            if (isPinningMode) {
+                // Use recursive true to hit objects inside Groups (like Roads)
+                const intersects = raycaster.intersectObjects(scene.children, true); 
+                // Hit anything that is a visible mesh (Road, Ground, etc.)
+                const hit = intersects.find(h => h.object.type === 'Mesh' && h.object.visible);
+                
+                if (hit) {
+                    guardMarker.position.copy(hit.point);
+                    guardMarker.position.y += 5; // Float above surface
+                    guardMarker.visible = true;
+                    
+                    // Reset animation if needed
+                    if(guardMarkerTween) guardMarkerTween.kill();
+                    
+                    // Bounce in
+                    gsap.fromTo(guardMarker.position, 
+                        { y: hit.point.y + 20 }, 
+                        { y: hit.point.y + 5, duration: 0.5, ease: "bounce.out" }
+                    );
+                    
+                    // Idle float
+                    guardMarkerTween = gsap.to(guardMarker.position, {
+                        y: hit.point.y + 8,
+                        duration: 1.5,
+                        yoyo: true,
+                        repeat: -1,
+                        ease: "power1.inOut",
+                        delay: 0.5
+                    });
+                    
+                    togglePinningMode(); 
+                }
+                return;
+            }
+
+            if (hoveredObj) {
+                const targetPos = new THREE.Vector3();
+                hoveredObj.getWorldPosition(targetPos);
+                
+                gsap.to(camera.position, {
+                    x: targetPos.x + 50, y: targetPos.y + 60, z: targetPos.z + 60,
+                    duration: 1.5, ease: "power2.out"
+                });
+                gsap.to(controls.target, {
+                    x: targetPos.x, y: targetPos.y, z: targetPos.z,
+                    duration: 1.5, ease: "power2.out"
+                });
+            } else {
+                 const intersects = raycaster.intersectObjects(scene.children);
+                 if(intersects.length > 0 && intersects[0].object.name === "Ground") {
+                     gsap.to(camera.position, { x: 0, y: 450, z: 450, duration: 1.5, ease: "power2.inOut" });
+                     gsap.to(controls.target, { x: 0, y: 0, z: 0, duration: 1.5, ease: "power2.inOut" });
+                 }
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            animatedObjects.forEach(obj => obj.update());
+            renderer.render(scene, camera);
+        }
+
+        window.onload = init;
+
+    </script>
+</body>
+</html>
